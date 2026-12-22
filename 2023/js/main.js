@@ -388,6 +388,11 @@ let miner_template1 = `
                     <span class="is-hidden-mobile">{{PING}}</span>
                 </p>
             </div>
+            <div class="column is-narrow is-hidden-mobile">
+                <button type="button" class="button is-small is-info is-outlined" title="Load into Calculator" onclick="load_miner_in_calculator('{{MINER_NUM}}')">
+                    <span class="icon is-small"><i class="fa fa-calculator"></i></span>
+                </button>
+            </div>
             <div class="column is-narrow" onclick="miner_details('{{MINER_NUM}}')">
                 <div class="triangle"></div>
             </div>
@@ -419,6 +424,9 @@ const miner_template2 = `
             <span>
                 {{HASH}}
             </span>
+        </div>
+        <div class="column is-narrow is-hidden-mobile ml-2" title="Load into Calculator" style="cursor:pointer" onclick="load_miner_in_calculator('{{MINER_NUM}}')">
+            <i class="fa fa-calculator has-text-info"></i>
         </div>
         <div class="column is-narrow mr-3 ml-3" onclick="miner_details('{{MINER_NUM}}')">
             <i class="fa fa-chevron-right"></i>
@@ -2002,7 +2010,7 @@ function create_miners(user_miners) {
                 .replace("{{EFF}}", accepted_rate + "%")
                 .replace("{{EFF_COUNT}}", scientific_prefix(miner_accepted))
                 .replace("{{EFF_COLOR}}", accept_color)
-                .replace("{{MINER_NUM}}", miner)
+                .replaceAll("{{MINER_NUM}}", miner)
                 .replace("{{DIFF}}", `&bull; diff ${scientific_prefix(miner_diff)}`)
                 .replace("{{PING}}", `&bull; ${miner_ping}ms`)
                 .replace("{{HASH}}", scientific_prefix(miner_hashrate) + "H/s");
@@ -3350,7 +3358,7 @@ function copy(text, element) {
 
 
 function calculator_warning() {
-    alert_bulma(`Estimated value straight from gathered benchmarks (2020-2021). It may not be very accurate at this time.`);
+    alert_bulma(`Estimated daily reward calculated from the current reward curve, including the Kolka multi-worker efficiency drop. Excludes random block rewards and assumes steady hashrate.`);
 }
 
 
@@ -3912,62 +3920,254 @@ function safe_add(d, _) { var m = (65535 & d) + (65535 & _); return (d >> 16) + 
 
 function bit_rol(d, _) { return d << _ | d >>> 32 - _ }
 
-// ------ 2021 estimated earnings from various devices ------ //
+// ------ Live pool curve daily reward calculator (matches duco-pools-rs) ------ //
+
+const REWARD_CURVE_URL = 'https://server.duinocoin.com/poolsyncdata/curve.json';
+
+const DEFAULT_REWARD_CURVE = {
+    gpu_base: 0.7,
+    gpu_growth: 0.9,
+    gpu_growth_start: 0.9,
+    pc_gpu_crossover_h: 2100000.0,
+    gpu_growth_softness: 0.2,
+    pc_base: 3.12,
+    mcu_base: 5.91,
+    mcu_pc_step_h: 195000.0,
+    mcu_pc_step_sharpness: 10.0,
+    slow_boost_h: 70.0,
+    arduino_h: 340.0,
+    cutoff_sharpness: 100.0,
+    cutoff_slope: -4.0,
+    arduino_bonus: 0.42,
+    arduino_bonus_width: 0.2,
+    pc_gpu_crossover_sharpness: 0.9,
+    drop_low: 0.9393,
+    drop_high: 0.7456,
+    h_ref: 200000.0,
+    expected_sharetime: 10,
+    block_probability: 28110000,
+    block_reward: 28.11
+};
+
+const DEVICE_PRESETS = {
+    PC: { hashrate: 1.2, multiplier: 1000000, workers: 1 },
+    AVR: { hashrate: 343, multiplier: 1, workers: 1 },
+    ESP8266: { hashrate: 66, multiplier: 1000, workers: 1 },
+    ESP32: { hashrate: 88, multiplier: 1000, workers: 2 }
+};
+
+let rewardCurve = DEFAULT_REWARD_CURVE;
+
+function isValidRewardCurve(curve) {
+    if (!curve || typeof curve !== 'object') return false;
+    const positiveFields = [
+        'mcu_pc_step_h',
+        'arduino_h',
+        'cutoff_sharpness',
+        'arduino_bonus_width',
+        'pc_gpu_crossover_h',
+        'gpu_growth_start',
+        'gpu_growth_softness'
+    ];
+    for (const field of positiveFields) {
+        if (typeof curve[field] !== 'number' || !Number.isFinite(curve[field]) || curve[field] <= 0) {
+            return false;
+        }
+    }
+    const numericFields = [
+        'gpu_base',
+        'gpu_growth',
+        'pc_base',
+        'mcu_base',
+        'mcu_pc_step_sharpness',
+        'slow_boost_h',
+        'cutoff_slope',
+        'arduino_bonus',
+        'pc_gpu_crossover_sharpness',
+        'drop_low',
+        'drop_high',
+        'h_ref'
+    ];
+    for (const field of numericFields) {
+        if (typeof curve[field] !== 'number' || !Number.isFinite(curve[field])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function calculate_daily_reward(hashrate, curve) {
+    const h = Math.max(1.0, hashrate);
+    const phi = curve.gpu_base * (
+        1.0 + (
+            (curve.gpu_growth * Math.log2(
+                1.0 + Math.pow(
+                    h / (curve.gpu_growth_start * curve.pc_gpu_crossover_h),
+                    curve.gpu_growth_softness
+                )
+            )) / curve.gpu_growth_softness
+        )
+    );
+
+    const daily = phi + (
+        (
+            (
+                (
+                    (curve.pc_base + (
+                        (curve.mcu_base - curve.pc_base) /
+                        (1.0 + Math.pow(h / curve.mcu_pc_step_h, curve.mcu_pc_step_sharpness))
+                    ))
+                    * (1.0 + (curve.slow_boost_h / h))
+                )
+                * Math.pow(
+                    1.0 + Math.pow(curve.arduino_h / h, curve.cutoff_sharpness),
+                    curve.cutoff_slope / curve.cutoff_sharpness
+                )
+            )
+            * (1.0 + (
+                curve.arduino_bonus /
+                (1.0 + Math.pow(Math.log2(h / curve.arduino_h) / curve.arduino_bonus_width, 2))
+            ))
+            - phi
+        )
+        / (1.0 + Math.pow(h / curve.pc_gpu_crossover_h, curve.pc_gpu_crossover_sharpness))
+    );
+
+    return Number.isFinite(daily) ? Math.max(0.0, daily) : 0.0;
+}
 
 let multiplier = document.getElementById('multiplier');
 let inputHashrate = document.getElementById('input-hashrate');
-
-multiplier.addEventListener('input', updateValueDevices);
-inputHashrate.addEventListener('input', updateValueDevices);
-
-function floatmap(x, in_min, in_max, out_min, out_max) {
-    return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min
-}
-
 let device = document.getElementById('device-type');
 let input_devices = document.getElementById('input-devices');
 
-device.addEventListener('input', updateValueDevices);
+multiplier.addEventListener('input', updateValueDevices);
+inputHashrate.addEventListener('input', updateValueDevices);
 input_devices.addEventListener('input', updateValueDevices);
+device.addEventListener('change', function() {
+    const preset = DEVICE_PRESETS[device.value];
+    if (preset) {
+        inputHashrate.value = preset.hashrate;
+        multiplier.value = String(preset.multiplier);
+        input_devices.value = preset.workers;
+    }
+    updateValueDevices();
+});
 
-function updateValueDevices(e) {
-    /* https://github.com/revoxhere/duino-coin#some-of-the-officially-tested-devices-duco-s1 */
+function updateValueDevices() {
+    const rawHashrate = parseFloat(inputHashrate.value);
+    const mult = parseInt(multiplier.value, 10);
+    const workers = Number(input_devices.value);
+    const hashrate = rawHashrate * mult;
 
-    let result = 0;
-    let hashrate = inputHashrate.value * parseInt(multiplier.value); //* multiplier.value;
+    const isEsp32HalfStep = device.value === 'ESP32' && hashrate <= rewardCurve.mcu_pc_step_h;
+    const step = isEsp32HalfStep ? 0.5 : 1.0;
+    const maxWorkers = isEsp32HalfStep ? 250 : 125;
+    input_devices.max = String(maxWorkers);
 
-    if (hashrate <= 0 || input_devices.value <= 0 || input_devices.value > 125 || hashrate > 50000) {
+    if (
+        !Number.isFinite(hashrate) ||
+        hashrate <= 0 ||
+        !Number.isInteger(workers) ||
+        workers <= 0 ||
+        workers > maxWorkers
+    ) {
         update_element("values", "Error");
         return;
     }
 
-    if (device.value === 'PC') {
-        $(".device_selector").fadeOut('fast', function() {
-            $(".hashrate_selector").fadeIn('fast');
-        });
+    // Slow miners without a chip ID (e.g. PC miner below mcu_pc_step_h) are paid PC rates
+    const effectiveCurve = (device.value === 'PC' && hashrate <= rewardCurve.mcu_pc_step_h)
+        ? Object.assign({}, rewardCurve, {
+            mcu_base: rewardCurve.pc_base,
+            arduino_bonus: 0.0,
+            slow_boost_h: 0.0
+        })
+        : rewardCurve;
 
-        //result = (0.000363636 * hashrate) + 1.54545 // 2021
-        result = (0.0013 * hashrate) + 2.2 // 2023?
+    const singleDaily = calculate_daily_reward(hashrate, effectiveCurve);
+    const drop = hashrate > rewardCurve.h_ref ? rewardCurve.drop_high : rewardCurve.drop_low;
 
-        // extreme diff tier, TODO (2021)
-        if (hashrate > 8000) result = floatmap(result, 14.2, 100, 12.2, 30);
-    } else {
-        $(".hashrate_selector").fadeOut('fast', function() {
-            $(".device_selector").fadeIn('fast');
-        });
-
-        if (device.value === 'AVR') basereward = 8
-        if (device.value === 'ESP8266') basereward = 4
-        if (device.value === 'ESP32') basereward = 6
-
-        // kolka efficiency drop
-        for (i = 0; i < input_devices.value; i++) {
-            result += basereward;
-            basereward *= 0.94;
-        }
+    let result = 0;
+    for (let i = 1; i <= workers; i++) {
+        const slotId = i * step;
+        const exp = Math.trunc(slotId - 1.0);
+        result += singleDaily * Math.pow(drop, exp);
     }
-    update_element("values", round_to(2, result) + " ᕲ/day");
+
+    const formatted = result > 0 && result < 0.1 ? round_to(4, result) : round_to(2, result);
+    update_element("values", formatted + " ᕲ/day");
 }
+
+function detect_calculator_device(miner) {
+    const software = String(miner.software || "").toLowerCase();
+
+    if (software.includes("esp8266") || (software.includes("starter") && !software.includes("esp32"))) {
+        return "ESP8266";
+    }
+    if (software.includes("esp32") || software.includes("blushybox") || software.includes("ducocube")) {
+        return "ESP32";
+    }
+    if (
+        software.includes("avr") ||
+        software.includes("i2c") ||
+        software.includes("arduino") ||
+        software.includes("pico") ||
+        software.includes("stm32") ||
+        software.includes("teensy")
+    ) {
+        return "AVR";
+    }
+    return "PC";
+}
+
+function load_miner_in_calculator(miner_id) {
+    const m = miners[miner_id];
+    if (!m) return;
+
+    const threads = Math.max(1, parseInt(m.threads, 10) || 1);
+    const perWorkerH = Number(m.hashrate) / threads;
+    if (!Number.isFinite(perWorkerH) || perWorkerH <= 0) return;
+
+    const devType = detect_calculator_device(m);
+    const isEsp32HalfStep = devType === 'ESP32' && perWorkerH <= rewardCurve.mcu_pc_step_h;
+    const maxWorkers = isEsp32HalfStep ? 250 : 125;
+
+    let unit = 1;
+    if (perWorkerH >= 1e9) unit = 1000000000;
+    else if (perWorkerH >= 1e6) unit = 1000000;
+    else if (perWorkerH >= 1e3) unit = 1000;
+
+    device.value = devType;
+    multiplier.value = String(unit);
+    inputHashrate.value = round_to(2, perWorkerH / unit);
+    input_devices.value = Math.min(threads, maxWorkers);
+
+    updateValueDevices();
+    e_tab('tab-calculator');
+
+    const calcTab = document.querySelector('.tab-calculator');
+    if (calcTab && typeof calcTab.scrollIntoView === 'function') {
+        calcTab.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
+fetch(REWARD_CURVE_URL)
+    .then(response => {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+    })
+    .then(data => {
+        if (isValidRewardCurve(data)) {
+            rewardCurve = data;
+            updateValueDevices();
+        }
+    })
+    .catch(err => {
+        console.warn('Failed to fetch live reward curve, using fallback:', err);
+    });
+
+updateValueDevices();
 
 if (localStorage.getItem("shop-open-duco-cube")) {
     $(".info-dot").fadeOut();
