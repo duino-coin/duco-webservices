@@ -609,6 +609,21 @@ function login(token, connect_timeout = 5000) {
                 } else if (data.message.includes("many requests")) {
                     alert_bulma("You are being rate limited! Slow down, spamming the buttons won't do anything good. Try again in a few seconds.");
                     return;
+                } else if (data.message.includes("frozen")) {
+                    alert_bulma("This account has been frozen for security reasons. Please contact support.");
+                    return;
+                } else if (data.message.includes("reset your password")) {
+                    alert_bulma("For your security, you need to set a new password. Click \"Forgot password?\" on the login page and we'll send a link to your e-mail.");
+                    return;
+                } else if (data.message.includes("Too many failed attempts")) {
+                    alert_bulma("Too many failed login attempts. Please wait a while and try again.");
+                    return;
+                } else if (data.message.includes("VPN") || data.message.includes("proxy")) {
+                    alert_bulma("Logins through a VPN or proxy aren't allowed. Turn it off and try again.");
+                    return;
+                } else if (data.message.includes("System error")) {
+                    alert_bulma("Something went wrong on our side. Please try again in a few minutes.");
+                    return;
                 } else {
                     password_input.effect("shake", { distance: 5 });
                     return;
