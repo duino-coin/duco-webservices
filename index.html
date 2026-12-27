@@ -1744,7 +1744,7 @@
 									<a>Earnings</a>
 								</li>
 								<li class="tab-calculator" onclick="e_tab('tab-calculator')">
-									<a>Calculator &nbsp;<span class="tag">2021</span></a>
+									<a>Calculator</a>
 								</li>
 							</ul>
 						</div>
@@ -1785,57 +1785,55 @@
 						</div>
 						<div class="tab-calculator-content" style="display: none">
 							<div class="columns mb-0">
-								<div class="column is-half">
-									<div class="field">
+								<div class="column is-4">
+									<div class="field mb-0">
 										<label class="label">Device</label>
 										<div class="control">
-											<div class="field">
-												<p class="control">
-													<span class="select">
-														<select id="device-type">
-															<option selected value="PC">PC Miner</option>
-															<option value="AVR">Arduino</option>
-															<option value="ESP8266">ESP8266</option>
-															<option value="ESP32">ESP32</option>
-														</select>
-													</span>
-												</p>
-											</div>
+											<span class="select is-fullwidth">
+												<select id="device-type">
+													<option selected value="PC">PC Miner</option>
+													<option value="AVR">Arduino</option>
+													<option value="ESP8266">ESP8266</option>
+													<option value="ESP32">ESP32</option>
+												</select>
+											</span>
 										</div>
 									</div>
 								</div>
-								<div class="column is-half">
-									<div class="field device_selector mb-0" style="display:none">
-										<label class="label">No. of devices</label>
-										<div class="field">
-											<div class="control">
-												<input class="input" id="input-devices" type="number" max="125" min="1"
-													value="1">
-											</div>
-										</div>
-									</div>
+								<div class="column is-5">
 									<div class="field hashrate_selector mb-0">
-										<label class="label">Hashrate</label>
+										<label class="label">Hashrate (per worker)</label>
 										<div class="field has-addons">
-											<div class="control">
-												<input class="input" id="input-hashrate" type="number" max="1000"
-													min="1" value="1.2">
+											<div class="control is-expanded">
+												<input class="input" id="input-hashrate" type="number" min="0"
+													step="any" value="1.2">
 											</div>
 											<p class="control">
 												<span class="select">
 													<select id="multiplier">
-														<option selected value="1000">MH/s</option>
-														<option value="1">kH/s</option>
+														<option value="1">H/s</option>
+														<option value="1000">kH/s</option>
+														<option selected value="1000000">MH/s</option>
+														<option value="1000000000">GH/s</option>
 													</select>
 												</span>
 											</p>
 										</div>
 									</div>
 								</div>
+								<div class="column is-3">
+									<div class="field device_selector mb-0">
+										<label class="label">Workers</label>
+										<div class="control">
+											<input class="input" id="input-devices" type="number" max="125" min="1"
+												step="1" value="1">
+										</div>
+									</div>
+								</div>
 							</div>
-							<p class="subtitle mt-0 is-size-6">
+							<p class="subtitle mt-2 is-size-6">
 								This configuration should yield <b>about</b>
-								<span class="tag is-info" id="values">3.76 ᕲ/day</span>
+								<span class="tag is-info" id="values">3.32 ᕲ/day</span>
 								<span class="has-text-grey-light" onclick="calculator_warning()">
 									<i class="fa fa-question-circle"></i>
 								</span>
